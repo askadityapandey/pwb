@@ -1,0 +1,47 @@
+name: Stylesheet source-order validation
+on:
+  push:
+    branches: [codex/validate-stylesheet-source-order]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  RUSTFLAGS: '-D warnings'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+jobs:
+  validate:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Reproduce the source-order bug on unchanged production code
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          git show 9eb62c562b105d230dbb1e584f4555a1886310ef:pwb-web/src/parse/style.rs > pwb-web/src/parse/style.rs
+          set +e
+          cargo test -p pwb-web test_repeated_selectors_preserve_declaration_source_order --locked > baseline.log 2>&1
+          result=$?
+          set -e
+          cat baseline.log
+          test "$result" -eq 101
+          grep -F 'left: Some("#00ff00")' baseline.log
+          grep -F 'right: Some("#0000ff")' baseline.log
+          git restore pwb-web/src/parse/style.rs
+      - name: Check formatting
+        run: cargo fmt --all --check
+      - name: Run workspace Clippy with zero warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Run all workspace tests
+        run: cargo test --workspace --no-fail-fast --locked
